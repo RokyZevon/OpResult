@@ -16,7 +16,7 @@ public static class OpResults
     /// <summary>
     /// Creates a successful result with a value.
     /// </summary>
-    /// <typeparam name="T">The type of the value carried by a successful result.</typeparam>
+    /// <typeparam name="T">The success type of <see cref="OpResult{T}"/>. Using <see cref="OpError"/> as this type produces diagnostic OPRESULT007.</typeparam>
     /// <param name="value">The value carried by the result.</param>
     /// <returns>A successful result.</returns>
     public static OpResult<T> Ok<T>([DisallowNull] T? value)
@@ -69,7 +69,7 @@ public static class OpResults
     /// <summary>
     /// Invokes a function and converts non-cancellation exceptions or null return values to a failed result.
     /// </summary>
-    /// <typeparam name="T">The type of the value carried by a successful result.</typeparam>
+    /// <typeparam name="T">The success type of <see cref="OpResult{T}"/>. Using <see cref="OpError"/> as this type produces diagnostic OPRESULT007.</typeparam>
     /// <param name="func">The function to invoke.</param>
     /// <returns>A successful result when the function returns a non-null value; otherwise, a failed result.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="func"/> is <see langword="null"/>.</exception>
@@ -129,7 +129,7 @@ public static class OpResults
     /// <summary>
     /// Invokes an asynchronous function and converts non-cancellation exceptions, null tasks, or null return values to a failed result.
     /// </summary>
-    /// <typeparam name="T">The type of the value carried by a successful result.</typeparam>
+    /// <typeparam name="T">The success type of <see cref="OpResult{T}"/>. Using <see cref="OpError"/> as this type produces diagnostic OPRESULT007.</typeparam>
     /// <param name="func">The asynchronous function to invoke.</param>
     /// <returns>A successful result when the function task returns a non-null value; otherwise, a failed result.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="func"/> is <see langword="null"/>.</exception>

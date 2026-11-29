@@ -11,6 +11,12 @@ public sealed class PackageFixtureTests
     private const string PackageId = "RokyZevon.OpResult";
     private const string AnalyzerPath = "analyzers/dotnet/cs/RokyZevon.OpResult.Analyzers.dll";
     private const string RequiredConfiguration = "Release";
+    private static readonly (string SdkVersion, string TargetFramework)[] ConsumerSdkMatrix =
+    [
+        ("6.0.400", "net6.0"),
+        ("8.0.100", "net8.0"),
+        ("10.0.100", "net10.0"),
+    ];
 
     [Fact]
     public void PackageFixture_RejectsNonReleaseConfiguration()
@@ -85,6 +91,99 @@ public sealed class PackageFixtureTests
 
             Assert.True(result.ExitCode == 0, result.ToString());
             Assert.Contains("OPRESULT002", result.ToString(), StringComparison.Ordinal);
+            passed = true;
+        }
+        finally
+        {
+            CleanupIfPassed(tempRoot, passed);
+        }
+    }
+
+    [Fact]
+    public async Task PackedPackage_RejectsOpErrorSuccessTypeForSupportedSdkConsumers()
+    {
+        var tempRoot = CreateTempRoot();
+        var passed = false;
+
+        try
+        {
+            var packagesDirectory = Path.Combine(tempRoot, "packages");
+            Directory.CreateDirectory(packagesDirectory);
+            await PackAsync(packagesDirectory);
+
+            foreach (var consumer in ConsumerSdkMatrix)
+            {
+                var consumerDirectory = Path.Combine(tempRoot, consumer.TargetFramework);
+                Directory.CreateDirectory(consumerDirectory);
+                WriteConsumerProject(
+                    consumerDirectory,
+                    packagesDirectory,
+                    consumer.TargetFramework,
+                    consumer.SdkVersion);
+
+                var selectedSdk = await RunDotnetInDirectoryAsync(consumerDirectory, "--version");
+                Assert.True(selectedSdk.ExitCode == 0, selectedSdk.ToString());
+                Assert.StartsWith(
+                    consumer.SdkVersion[..consumer.SdkVersion.LastIndexOf('.')],
+                    selectedSdk.StandardOutput.Trim(),
+                    StringComparison.Ordinal);
+
+                WriteConsumerSource(
+                    consumerDirectory,
+                    """
+                    using System.Collections.Generic;
+                    using OpResult;
+
+                    OpError error = OpResults.Err("Operation failed.");
+                    global::OpResult.OpResult nonGeneric = error;
+                    OpResult<int> typed = error;
+                    OpResult<List<OpError>> errorPayload = OpResults.Ok(new List<OpError> { error });
+
+                    _ = nonGeneric.IsErr;
+                    _ = typed.IsErr;
+                    _ = errorPayload.IsOk;
+                    """);
+
+                var legal = await BuildConsumerAsync();
+                Assert.True(legal.ExitCode == 0, legal.ToString());
+                Assert.DoesNotContain("OPRESULT007", legal.ToString(), StringComparison.Ordinal);
+
+                WriteConsumerSource(
+                    consumerDirectory,
+                    """
+                    using OpResult;
+
+                    OpResult<OpError> result = default;
+                    _ = result;
+                    """);
+
+                var explicitType = await BuildConsumerAsync();
+                Assert.True(explicitType.ExitCode != 0, explicitType.ToString());
+                Assert.Contains("error OPRESULT007", explicitType.ToString(), StringComparison.Ordinal);
+
+                WriteConsumerSource(
+                    consumerDirectory,
+                    """
+                    using OpResult;
+
+                    var error = OpResults.Err("Operation failed.");
+                    var result = OpResults.Ok(error);
+                    _ = result;
+                    """);
+
+                var inferredType = await BuildConsumerAsync();
+                Assert.True(inferredType.ExitCode != 0, inferredType.ToString());
+                Assert.Contains("error OPRESULT007", inferredType.ToString(), StringComparison.Ordinal);
+
+                Task<CommandResult> BuildConsumerAsync() => RunDotnetInDirectoryAsync(
+                    consumerDirectory,
+                    "build",
+                    "Consumer.csproj",
+                    "-c",
+                    "Release",
+                    "-t:Rebuild");
+            }
+
             passed = true;
         }
         finally
@@ -223,7 +322,11 @@ public sealed class PackageFixtureTests
         return packagePaths[0];
     }
 
-    private static void WriteConsumerProject(string consumerDirectory, string packagesDirectory)
+    private static void WriteConsumerProject(
+        string consumerDirectory,
+        string packagesDirectory,
+        string targetFramework = "net10.0",
+        string? sdkVersion = null)
     {
         var project = new XDocument(
             new XElement(
@@ -232,7 +335,7 @@ public sealed class PackageFixtureTests
                 new XElement(
                     "PropertyGroup",
                     new XElement("OutputType", "Exe"),
-                    new XElement("TargetFramework", "net10.0"),
+                    new XElement("TargetFramework", targetFramework),
                     new XElement("ImplicitUsings", "enable"),
                     new XElement("Nullable", "enable"),
                     new XElement("RestoreSources", packagesDirectory),
@@ -245,12 +348,26 @@ public sealed class PackageFixtureTests
                         new XAttribute("Version", "*")))));
 
         project.Save(Path.Combine(consumerDirectory, "Consumer.csproj"));
+
+        if (sdkVersion is not null)
+        {
+            File.WriteAllText(
+                Path.Combine(consumerDirectory, "global.json"),
+                $$"""
+                {
+                  "sdk": {
+                    "version": "{{sdkVersion}}",
+                    "rollForward": "latestFeature"
+                  }
+                }
+                """);
+        }
     }
 
     private static void WriteConsumerSource(string consumerDirectory)
     {
-        File.WriteAllText(
-            Path.Combine(consumerDirectory, "Program.cs"),
+        WriteConsumerSource(
+            consumerDirectory,
             """
             using OpResult;
 
@@ -258,6 +375,9 @@ public sealed class PackageFixtureTests
             _ = result.Error;
             """);
     }
+
+    private static void WriteConsumerSource(string consumerDirectory, string source) =>
+        File.WriteAllText(Path.Combine(consumerDirectory, "Program.cs"), source);
 
     private static bool IsMisplacedRuntimeAsset(string entryName)
     {
