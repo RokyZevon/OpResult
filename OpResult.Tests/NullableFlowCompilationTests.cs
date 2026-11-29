@@ -7,19 +7,17 @@ using Microsoft.CodeAnalysis.CSharp;
 
 public class NullableFlowCompilationTests
 {
-    private static readonly string[] NotNullConstraintDiagnosticIds = ["CS8714", "CS8631", "CS8634", "CS8625"];
+    private static readonly string[] NotNullConstraintDiagnosticIds = { "CS8714", "CS8631", "CS8634", "CS8625" };
 
     [Fact]
     public void GuardedOkPath_ValueDereference_DoesNotReportCs8602()
     {
         var diagnostics = CompileSnippet(
-            """
-            var result = OpResults.Ok(new User(1));
-            if (!result.IsOk) return;
-            var user = result.Value;
-            var id = user.Id;
-            _ = id;
-            """);
+            @"var result = OpResults.Ok(new User(1));
+if (!result.IsOk) return;
+var user = result.Value;
+var id = user.Id;
+_ = id;");
 
         AssertNoDiagnostic(diagnostics, "CS8602");
     }
@@ -28,13 +26,11 @@ public class NullableFlowCompilationTests
     public void NegatedErrGuardedOkPath_ValueDereference_DoesNotReportCs8602()
     {
         var diagnostics = CompileSnippet(
-            """
-            var result = OpResults.Ok(new User(1));
-            if (result.IsErr) return;
-            var user = result.Value;
-            var id = user.Id;
-            _ = id;
-            """);
+            @"var result = OpResults.Ok(new User(1));
+if (result.IsErr) return;
+var user = result.Value;
+var id = user.Id;
+_ = id;");
 
         AssertNoDiagnostic(diagnostics, "CS8602");
     }
@@ -43,12 +39,10 @@ public class NullableFlowCompilationTests
     public void GuardedErrPath_ErrorDereference_DoesNotReportCs8602()
     {
         var diagnostics = CompileSnippet(
-            """
-            OpResult<User> result = OpResults.Err("failed");
-            if (!result.IsErr) return;
-            var message = result.Error.Message;
-            _ = message;
-            """);
+            @"OpResult<User> result = OpResults.Err(""failed"");
+if (!result.IsErr) return;
+var message = result.Error.Message;
+_ = message;");
 
         AssertNoDiagnostic(diagnostics, "CS8602");
     }
@@ -57,12 +51,10 @@ public class NullableFlowCompilationTests
     public void NegatedOkGuardedErrPath_ErrorDereference_DoesNotReportCs8602()
     {
         var diagnostics = CompileSnippet(
-            """
-            OpResult<User> result = OpResults.Err("failed");
-            if (result.IsOk) return;
-            var message = result.Error.Message;
-            _ = message;
-            """);
+            @"OpResult<User> result = OpResults.Err(""failed"");
+if (result.IsOk) return;
+var message = result.Error.Message;
+_ = message;");
 
         AssertNoDiagnostic(diagnostics, "CS8602");
     }
@@ -71,11 +63,9 @@ public class NullableFlowCompilationTests
     public void UnguardedValueDereference_ReportsCs8602()
     {
         var diagnostics = CompileSnippet(
-            """
-            OpResult<User> result = OpResults.Err("failed");
-            var id = result.Value.Id;
-            _ = id;
-            """);
+            @"OpResult<User> result = OpResults.Err(""failed"");
+var id = result.Value.Id;
+_ = id;");
 
         AssertHasDiagnostic(diagnostics, "CS8602");
     }
@@ -84,11 +74,9 @@ public class NullableFlowCompilationTests
     public void UnguardedErrorDereference_ReportsCs8602()
     {
         var diagnostics = CompileSnippet(
-            """
-            var result = OpResults.Ok(new User(1));
-            var message = result.Error.Message;
-            _ = message;
-            """);
+            @"var result = OpResults.Ok(new User(1));
+var message = result.Error.Message;
+_ = message;");
 
         AssertHasDiagnostic(diagnostics, "CS8602");
     }
@@ -97,13 +85,11 @@ public class NullableFlowCompilationTests
     public void TargetTypedErrFactory_InGenericReturn_CompilesAndKeepsErrGuardFlow()
     {
         var diagnostics = CompileSnippet(
-            """
-            OpResult<User> GetUser() => OpResults.Err("not found");
-            var result = GetUser();
-            if (!result.IsErr) return;
-            var message = result.Error.Message;
-            _ = message;
-            """);
+            @"OpResult<User> GetUser() => OpResults.Err(""not found"");
+var result = GetUser();
+if (!result.IsErr) return;
+var message = result.Error.Message;
+_ = message;");
 
         AssertNoDiagnostic(diagnostics, "CS8602");
     }
@@ -112,13 +98,11 @@ public class NullableFlowCompilationTests
     public void TargetTypedErrFactory_InConditionalExpression_Compiles()
     {
         var diagnostics = CompileSnippet(
-            """
-            User? user = null;
-            OpResult<User> result = user is null
-                ? OpResults.Err("not found")
-                : OpResults.Ok(user);
-            _ = result;
-            """);
+            @"User? user = null;
+OpResult<User> result = user is null
+    ? OpResults.Err(""not found"")
+    : OpResults.Ok(user);
+_ = result;");
 
         AssertNoUnexpectedErrors(diagnostics);
     }
@@ -127,17 +111,15 @@ public class NullableFlowCompilationTests
     public void ErrorToErrInsideIsErrBranchDoesNotWarn()
     {
         var diagnostics = CompileSnippet(
-            """
-            OpResult<string> Wrap(OpResult<int> result)
-            {
-                if (result.IsErr)
-                    return result.Error.ToErr("outer failed");
+            @"OpResult<string> Wrap(OpResult<int> result)
+{
+    if (result.IsErr)
+        return result.Error.ToErr(""outer failed"");
 
-                return OpResults.Ok(result.Value.ToString());
-            }
+    return OpResults.Ok(result.Value.ToString());
+}
 
-            _ = Wrap(OpResults.Ok(1));
-            """);
+_ = Wrap(OpResults.Ok(1));");
 
         AssertNoDiagnostic(diagnostics, "CS8604");
     }
@@ -146,14 +128,12 @@ public class NullableFlowCompilationTests
     public void ErrorToErrWithoutIsErrBranchWarns()
     {
         var diagnostics = CompileSnippet(
-            """
-            OpResult<string> Wrap(OpResult<int> result)
-            {
-                return result.Error.ToErr("outer failed");
-            }
+            @"OpResult<string> Wrap(OpResult<int> result)
+{
+    return result.Error.ToErr(""outer failed"");
+}
 
-            _ = Wrap(OpResults.Ok(1));
-            """);
+_ = Wrap(OpResults.Ok(1));");
 
         AssertHasDiagnostic(diagnostics, "CS8604");
     }
@@ -162,17 +142,15 @@ public class NullableFlowCompilationTests
     public void ErrorToErrInsideIsOkBranchWarns()
     {
         var diagnostics = CompileSnippet(
-            """
-            OpResult<string> Wrap(OpResult<int> result)
-            {
-                if (result.IsOk)
-                    return result.Error.ToErr("outer failed");
+            @"OpResult<string> Wrap(OpResult<int> result)
+{
+    if (result.IsOk)
+        return result.Error.ToErr(""outer failed"");
 
-                return OpResults.Err("already failed");
-            }
+    return OpResults.Err(""already failed"");
+}
 
-            _ = Wrap(OpResults.Ok(1));
-            """);
+_ = Wrap(OpResults.Ok(1));");
 
         AssertHasDiagnostic(diagnostics, "CS8604");
     }
@@ -181,10 +159,8 @@ public class NullableFlowCompilationTests
     public void NullableTypeArgument_OnOpResultOfT_ReportsNotNullOrNullabilityDiagnostic()
     {
         var diagnostics = CompileSnippet(
-            """
-            OpResult<User?> result = default;
-            _ = result;
-            """);
+            @"OpResult<User?> result = default;
+_ = result;");
 
         AssertHasAnyDiagnostic(diagnostics, NotNullConstraintDiagnosticIds);
     }
@@ -193,35 +169,31 @@ public class NullableFlowCompilationTests
     public void NullableTypeArgument_OnOkFactory_ReportsNotNullOrNullabilityDiagnostic()
     {
         var diagnostics = CompileSnippet(
-            """
-            User? user = new User(1);
-            var result = OpResults.Ok<User?>(user);
-            _ = result;
-            """);
+            @"User? user = new User(1);
+var result = OpResults.Ok<User?>(user);
+_ = result;");
 
-        AssertHasAnyDiagnostic(diagnostics, ["CS8714", "CS8631", "CS8634"]);
+        AssertHasAnyDiagnostic(diagnostics, new[] { "CS8714", "CS8631", "CS8634" });
     }
 
     private static ImmutableArray<Diagnostic> CompileSnippet(string body)
     {
-        var source = $$"""
-            #nullable enable
-            using OpResult;
+        var source = $@"#nullable enable
+using OpResult;
 
-            public sealed class User
-            {
-                public User(int id) => Id = id;
-                public int Id { get; }
-            }
+public sealed class User
+{{
+    public User(int id) => Id = id;
+    public int Id {{ get; }}
+}}
 
-            public static class NullableFlowProbe
-            {
-                public static void Run()
-                {
-            {{body}}
-                }
-            }
-            """;
+public static class NullableFlowProbe
+{{
+    public static void Run()
+    {{
+{body}
+    }}
+}}";
 
         return CompileSource(source);
     }
@@ -231,7 +203,7 @@ public class NullableFlowCompilationTests
         var syntaxTree = CSharpSyntaxTree.ParseText(source);
         var compilation = CSharpCompilation.Create(
             assemblyName: "NullableFlowProbeAssembly",
-            syntaxTrees: [syntaxTree],
+            syntaxTrees: new[] { syntaxTree },
             references: GetMetadataReferences(),
             options: new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
@@ -244,7 +216,7 @@ public class NullableFlowCompilationTests
     private static MetadataReference[] GetMetadataReferences()
     {
         var trustedAssemblies = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries) ?? [];
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries) ?? Array.Empty<string>();
 
         var references = new List<MetadataReference>(trustedAssemblies.Length + 1);
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
