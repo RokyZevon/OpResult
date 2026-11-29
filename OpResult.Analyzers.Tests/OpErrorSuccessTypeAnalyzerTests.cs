@@ -92,6 +92,33 @@ public sealed class OpErrorSuccessTypeAnalyzerTests
     }
 
     [Fact]
+    public async Task ObjectTypedFactoriesWithStaticOpError_ReportOnceButOrdinaryObjectFactoriesRemainAllowed()
+    {
+        var source = Probe(
+            "private static OpResult<object> CreateObject(object value) => OpResults.Ok(value);",
+            """
+            var error = OpResults.Err("failed");
+            _ = OpResults.Ok(error);
+            _ = OpResults.Ok((object)error);
+            _ = OpResults.Ok<object>(error);
+
+            var ordinaryObject = new object();
+            _ = CreateObject(ordinaryObject);
+            _ = OpResults.Ok((object)ordinaryObject);
+            _ = OpResults.Ok<object>(ordinaryObject);
+            OpResult<object> propagated = OpResults.Err("failed");
+            _ = propagated;
+            """);
+
+        var diagnostics = await AnalyzeAsync(source);
+
+        var locations = diagnostics.OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start);
+        Assert.Equal(
+            ["OpResults.Ok(error)", "OpResults.Ok((object)error)", "OpResults.Ok<object>(error)"],
+            locations.Select(diagnostic => TextAt(source, diagnostic)));
+    }
+
+    [Fact]
     public async Task ThenInferenceReportsTheOriginAndExplicitOpErrorTypeArgument()
     {
         var source = Probe(
@@ -265,6 +292,10 @@ public sealed class OpErrorSuccessTypeAnalyzerTests
             {
                 public sealed class OpError { }
                 public struct OpResult<T> { }
+                public static class Factory
+                {
+                    public static global::OpResult.OpResult<T> Ok<T>(T value) where T : notnull => global::OpResult.OpResults.Ok(value);
+                }
             }
 
             public static class Probe
@@ -274,7 +305,10 @@ public sealed class OpErrorSuccessTypeAnalyzerTests
                     var otherError = new Other.OpError();
                     global::OpResult.OpResult<Other.OpError> resultWithOtherError = OpResults.Ok(otherError);
                     Other.OpResult<global::OpResult.OpError> otherResult = default;
-                    _ = (resultWithOtherError, otherResult);
+                    var realError = OpResults.Err("failed");
+                    var otherFactoryWithRealError = Other.Factory.Ok<object>(realError);
+                    var libraryFactoryWithOtherError = OpResults.Ok<object>(otherError);
+                    _ = (resultWithOtherError, otherResult, otherFactoryWithRealError, libraryFactoryWithOtherError);
                 }
             }
             """;
@@ -330,7 +364,7 @@ public sealed class OpErrorSuccessTypeAnalyzerTests
             OpError? nullableError = error;
             global::OpResult.OpResult plainResult = error;
             global::OpResult.OpResult<int> typedError = error;
-            global::OpResult.OpResult<object> objectPayload = OpResults.Ok((object)error);
+            global::OpResult.OpResult<object> objectPayload = OpResults.Ok(new object());
             global::OpResult.OpResult<List<OpError>> listPayload = OpResults.Ok(new List<OpError> { error });
             global::OpResult.OpResult<int> propagated = OpResults.Err("failed");
             var wrappedError = error.ToErr("outer");

@@ -17,7 +17,7 @@ public static class OpResults
     /// Creates a successful result with a value.
     /// </summary>
     /// <typeparam name="T">The success type of <see cref="OpResult{T}"/>. Using <see cref="OpError"/> as this type produces diagnostic OPRESULT007.</typeparam>
-    /// <param name="value">The value carried by the result.</param>
+    /// <param name="value">The success value. Passing a known <see cref="OpError"/> as <see cref="object"/> produces diagnostic OPRESULT007.</param>
     /// <returns>A successful result.</returns>
     public static OpResult<T> Ok<T>([DisallowNull] T? value)
         where T : notnull =>

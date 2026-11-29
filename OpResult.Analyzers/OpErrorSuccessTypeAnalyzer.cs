@@ -55,6 +55,8 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
 
     private sealed class Analysis(INamedTypeSymbol resultType, INamedTypeSymbol errorType)
     {
+        private readonly INamedTypeSymbol? _factoryType = resultType.ContainingAssembly.GetTypeByMetadataName("OpResult.OpResults");
+
         public void AnalyzeTypeName(SyntaxNodeAnalysisContext context)
         {
             var isForbidden = context.Node switch
@@ -76,7 +78,7 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
         {
             var operation = context.Operation;
             // C# also represents source-backed calls such as collection initializer Add calls as implicit.
-            if ((operation.IsImplicit && operation is not IInvocationOperation) || !HasForbiddenSignature(operation))
+            if ((operation.IsImplicit && operation is not IInvocationOperation) || !UsesOpErrorAsSuccess(operation))
             {
                 return;
             }
@@ -94,10 +96,11 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(DiagnosticDescriptors.OpErrorSuccessType, location));
         }
 
-        private bool HasForbiddenSignature(IOperation operation) =>
+        private bool UsesOpErrorAsSuccess(IOperation operation) =>
             operation switch
             {
-                IInvocationOperation invocation => HasForbiddenSignature(invocation.TargetMethod),
+                IInvocationOperation invocation => HasForbiddenSignature(invocation.TargetMethod)
+                    || PassesOpErrorAsObject(invocation),
                 IObjectCreationOperation creation => creation.Constructor is { } constructor
                     && HasForbiddenSignature(constructor),
                 IMethodReferenceOperation method => HasForbiddenSignature(method.Method),
@@ -124,6 +127,21 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
             ContainsForbiddenResult(method.ReturnType)
             || method.TypeArguments.Any(ContainsForbiddenResult)
             || method.Parameters.Any(parameter => ContainsForbiddenResult(parameter.Type));
+
+        private bool PassesOpErrorAsObject(IInvocationOperation invocation) =>
+            invocation.TargetMethod is { Name: "Ok", Arity: 1 } method
+            && method.TypeArguments[0].SpecialType == SpecialType.System_Object
+            && SymbolEqualityComparer.Default.Equals(method.ContainingType, _factoryType)
+            && invocation.Arguments.Length == 1
+            && IsKnownOpError(invocation.Arguments[0].Value);
+
+        private bool IsKnownOpError(IOperation value) =>
+            value switch
+            {
+                IConversionOperation { Type.SpecialType: SpecialType.System_Object } conversion => IsKnownOpError(conversion.Operand),
+                IParenthesizedOperation parenthesized => IsKnownOpError(parenthesized.Operand),
+                _ => SymbolEqualityComparer.Default.Equals(value.Type, errorType),
+            };
 
         private bool HasForbiddenDeconstruction(DeconstructionInfo deconstruction) =>
             (deconstruction.Method is { } method && HasForbiddenSignature(method))

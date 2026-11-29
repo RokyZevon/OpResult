@@ -29,7 +29,7 @@ OpResult 包含用于核心 result-flow 规则的 analyzer 诊断：
 - `OPRESULT004`：消费返回的 `OpResult` 值。
 - `OPRESULT005`：使用 `ToErr` 或 `OpResults.Err(message, innerError)` 保留 `OpError` 链。
 - `OPRESULT006`：偏好扁平的同步 `Then` 链；详见 [Then 使用规范](https://github.com/RokyZevon/OpResult/blob/main/docs/then-chaining.zh.md)。
-- `OPRESULT007` 禁止用 `OpError` 或 `OpError?` 作 `OpResult<T>` 的成功值类型，也涵盖 `OpResults.Ok(error)` 推断出该类型的情况。
+- `OPRESULT007` 禁止用 `OpError` 或 `OpError?` 作 `OpResult<T>` 的成功值类型，也涵盖 `OpResults.Ok(error)` 推断出该类型的情况。若 `error` 的类型为 `OpError`，`OpResults.Ok((object)error)` 和 `OpResults.Ok<object>(error)` 也会报错。返回 `OpResult<object>` 的方法可以直接写 `return error;` 来传递失败。
 
 `OPRESULT001`–`OPRESULT006` 默认为警告。`OPRESULT007` 默认为错误，普通构建遇到它就会失败。
 
