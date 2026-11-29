@@ -138,10 +138,16 @@ public sealed class PackageFixtureTests
                     global::OpResult.OpResult nonGeneric = error;
                     OpResult<int> typed = error;
                     OpResult<List<OpError>> errorPayload = OpResults.Ok(new List<OpError> { error });
+                    OpResult<object> objectFromFactory = CreateObject(new object());
+                    OpResult<object> propagated = error;
 
                     _ = nonGeneric.IsErr;
                     _ = typed.IsErr;
                     _ = errorPayload.IsOk;
+                    _ = objectFromFactory.IsOk;
+                    _ = propagated.IsErr;
+
+                    static OpResult<object> CreateObject(object value) => OpResults.Ok(value);
                     """);
 
                 var legal = await BuildConsumerAsync();
@@ -167,13 +173,18 @@ public sealed class PackageFixtureTests
                     using OpResult;
 
                     var error = OpResults.Err("Operation failed.");
-                    var result = OpResults.Ok(error);
-                    _ = result;
+                    var inferred = OpResults.Ok(error);
+                    var castObject = OpResults.Ok((object)error);
+                    var explicitObject = OpResults.Ok<object>(error);
+                    _ = (inferred, castObject, explicitObject);
                     """);
 
-                var inferredType = await BuildConsumerAsync();
-                Assert.True(inferredType.ExitCode != 0, inferredType.ToString());
-                Assert.Contains("error OPRESULT007", inferredType.ToString(), StringComparison.Ordinal);
+                var factories = await BuildConsumerAsync();
+                var output = factories.ToString();
+                Assert.True(factories.ExitCode != 0, output);
+                Assert.Matches(@"Program\.cs\(4,\d+\): error OPRESULT007", output);
+                Assert.Matches(@"Program\.cs\(5,\d+\): error OPRESULT007", output);
+                Assert.Matches(@"Program\.cs\(6,\d+\): error OPRESULT007", output);
 
                 Task<CommandResult> BuildConsumerAsync() => RunDotnetInDirectoryAsync(
                     consumerDirectory,
