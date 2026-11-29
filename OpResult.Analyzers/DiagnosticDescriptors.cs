@@ -60,5 +60,5 @@ internal static class DiagnosticDescriptors
         "OpResult.Usage",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        helpLinkUri: "https://github.com/RokyZevon/OpResult/blob/main/docs/opresult007.md");
+        helpLinkUri: "https://github.com/RokyZevon/OpResult/blob/main/README.md#analyzer-diagnostics");
 }
