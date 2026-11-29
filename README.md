@@ -29,7 +29,7 @@ OpResult includes analyzer diagnostics for the core result-flow rules:
 - `OPRESULT004`: consume returned `OpResult` values.
 - `OPRESULT005`: preserve `OpError` chains with `ToErr` or `OpResults.Err(message, innerError)`.
 - `OPRESULT006`: prefer flat synchronous `Then` chains; see the [Then usage requirements](https://github.com/RokyZevon/OpResult/blob/main/docs/then-chaining.md).
-- `OPRESULT007` rejects `OpError` as the success type of `OpResult<T>`, including when inferred by `OpResults.Ok(error)`. [Rule and migration examples](https://github.com/RokyZevon/OpResult/blob/main/docs/opresult007.md)
+- `OPRESULT007` rejects `OpError` and `OpError?` as the success type of `OpResult<T>`, including when inferred by `OpResults.Ok(error)`.
 
 `OPRESULT001`–`OPRESULT006` default to warnings. `OPRESULT007` defaults to an error and fails a normal build.
 
