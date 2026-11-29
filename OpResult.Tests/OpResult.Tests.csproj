@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks>net10.0;net8.0;net6.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <OutputType>Exe</OutputType>
@@ -9,9 +9,20 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net6.0'">
+    <!-- xunit.v3 1.1.0 expects the MTP-generated SelfRegisteredExtensions in the global namespace. -->
+    <RootNamespace />
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" />
-    <PackageReference Include="xunit.v3.mtp-v2" Version="3.2.2" />
+    <PackageReference Include="xunit.v3.mtp-v2" Version="3.2.2" Condition="'$(TargetFramework)' != 'net6.0'" />
+  </ItemGroup>
+
+  <!-- xunit.v3 1.1.0 supports .NET 6. The .NET 10 SDK's MTP mode requires MTP 1.7 or later. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
+    <PackageReference Include="xunit.v3" Version="1.1.0" />
+    <PackageReference Include="Microsoft.Testing.Platform.MSBuild" Version="1.9.1" />
   </ItemGroup>
 
   <ItemGroup>

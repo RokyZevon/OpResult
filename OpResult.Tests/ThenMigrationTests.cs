@@ -253,20 +253,26 @@ public class ThenMigrationTests
             : OpResults.Ok();
     }
 
-    private sealed class TrackedResource(List<string> trace) : IDisposable
+    private sealed class TrackedResource : IDisposable
     {
+        private readonly List<string> _trace;
         private bool _isDisposed;
+
+        public TrackedResource(List<string> trace)
+        {
+            _trace = trace;
+        }
 
         public void Use(int step)
         {
             Assert.False(_isDisposed);
-            trace.Add($"step:{step}");
+            _trace.Add($"step:{step}");
         }
 
         public void Dispose()
         {
             _isDisposed = true;
-            trace.Add("dispose");
+            _trace.Add("dispose");
         }
     }
 
@@ -343,40 +349,38 @@ public class ThenMigrationTests
                 SyntaxFactory.Token(SyntaxKind.PublicKeyword),
                 SyntaxFactory.Token(SyntaxKind.StaticKeyword)))
             .WithBody(body);
-        var source = $$"""
-            #nullable enable
-            using System;
-            using OpResult;
+        var source = $@"#nullable enable
+using System;
+using OpResult;
 
-            namespace OpResult.DocumentationTests;
+namespace OpResult.DocumentationTests;
 
-            public static class ThenGuideSnippet{{index}}
-            {
-                private sealed record Order(int Id);
-                private sealed class Resource : IDisposable
-                {
-                    public void Dispose() { }
-                }
+public static class ThenGuideSnippet{index}
+{{
+    private sealed record Order(int Id);
+    private sealed class Resource : IDisposable
+    {{
+        public void Dispose() {{ }}
+    }}
 
-                private static OpResult<Order> LoadOrder() => OpResults.Ok(new Order(42));
-                private static OpResult<Order> LoadOrder(int id) => OpResults.Ok(new Order(id));
-                private static OpResult CheckPermission(Order order) => OpResults.Ok();
-                private static OpResult SaveOrder(Order order) => OpResults.Ok();
-                private static void Log(OpError error) { }
-                private static Resource AcquireResource() => new();
-                private static OpResult WriteFirstPart(Resource resource) => OpResults.Ok();
-                private static OpResult WriteSecondPart(Resource resource) => OpResults.Ok();
+    private static OpResult<Order> LoadOrder() => OpResults.Ok(new Order(42));
+    private static OpResult<Order> LoadOrder(int id) => OpResults.Ok(new Order(id));
+    private static OpResult CheckPermission(Order order) => OpResults.Ok();
+    private static OpResult SaveOrder(Order order) => OpResults.Ok();
+    private static void Log(OpError error) {{ }}
+    private static Resource AcquireResource() => new();
+    private static OpResult WriteFirstPart(Resource resource) => OpResults.Ok();
+    private static OpResult WriteSecondPart(Resource resource) => OpResults.Ok();
 
-            {{method.NormalizeWhitespace().ToFullString()}}
-            }
-            """;
+{method.NormalizeWhitespace().ToFullString()}
+}}";
 
         var syntaxTree = CSharpSyntaxTree.ParseText(
             source,
             new CSharpParseOptions(LanguageVersion.CSharp10));
         var compilation = CSharpCompilation.Create(
             assemblyName: $"ThenGuideSnippet{index}",
-            syntaxTrees: [syntaxTree],
+            syntaxTrees: new[] { syntaxTree },
             references: GetMetadataReferences(),
             options: new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
@@ -389,7 +393,7 @@ public class ThenMigrationTests
     private static MetadataReference[] GetMetadataReferences()
     {
         var trustedAssemblies = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries) ?? [];
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries) ?? Array.Empty<string>();
 
         var references = new List<MetadataReference>(trustedAssemblies.Length + 1);
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
