@@ -43,11 +43,13 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
                 OperationKind.FieldReference,
                 OperationKind.EventReference,
                 OperationKind.BinaryOperator,
+                OperationKind.CompoundAssignment,
                 OperationKind.UnaryOperator,
                 OperationKind.Conversion,
                 OperationKind.Await,
                 OperationKind.Loop,
-                OperationKind.DeconstructionAssignment);
+                OperationKind.DeconstructionAssignment,
+                OperationKind.RecursivePattern);
         });
     }
 
@@ -103,6 +105,7 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
                     || property.Property.Parameters.Any(parameter => ContainsForbiddenResult(parameter.Type)),
                 IMemberReferenceOperation member => ContainsForbiddenResult(member.Type),
                 IBinaryOperation { OperatorMethod: { } method } => HasForbiddenSignature(method),
+                ICompoundAssignmentOperation { OperatorMethod: { } method } => HasForbiddenSignature(method),
                 IUnaryOperation { OperatorMethod: { } method } => HasForbiddenSignature(method),
                 IConversionOperation { OperatorMethod: { } method } => HasForbiddenSignature(method),
                 IAwaitOperation awaitOperation => ContainsForbiddenResult(awaitOperation.Type),
@@ -113,6 +116,7 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
                 IDeconstructionAssignmentOperation { Syntax: AssignmentExpressionSyntax assignment, SemanticModel: { } model }
                     => ContainsForbiddenResult(operation.Type)
                         || HasForbiddenDeconstruction(model.GetDeconstructionInfo(assignment)),
+                IRecursivePatternOperation { DeconstructSymbol: IMethodSymbol method } => HasForbiddenSignature(method),
                 _ => false,
             };
 
@@ -141,6 +145,10 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
                     return HasExplicitDeconstructionType(loop.Variable, semanticModel, cancellationToken);
                 case IDeconstructionAssignmentOperation { Syntax: AssignmentExpressionSyntax assignment }:
                     return HasExplicitDeconstructionType(assignment.Left, semanticModel, cancellationToken);
+                case IRecursivePatternOperation pattern:
+                    return pattern.DeconstructionSubpatterns.Any(slot => ContainsForbiddenResult(slot.InputType)
+                        && GetDirectPatternType(slot.Syntax) is { } type
+                        && ContainsExplicitForbiddenType(type, semanticModel, cancellationToken));
             }
 
             var name = expression switch
@@ -170,6 +178,16 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
             target.DescendantNodesAndSelf().OfType<DeclarationExpressionSyntax>()
                 .Any(declaration => ContainsExplicitForbiddenType(declaration.Type, semanticModel, cancellationToken));
 
+        private static TypeSyntax? GetDirectPatternType(SyntaxNode pattern) =>
+            pattern switch
+            {
+                DeclarationPatternSyntax declaration => declaration.Type,
+                TypePatternSyntax typePattern => typePattern.Type,
+                RecursivePatternSyntax { Type: { } type } => type,
+                ParenthesizedPatternSyntax parenthesized => GetDirectPatternType(parenthesized.Pattern),
+                _ => null,
+            };
+
         private bool ContainsExplicitForbiddenType(TypeSyntax type, SemanticModel semanticModel, CancellationToken cancellationToken) =>
             (!type.IsVar || semanticModel.GetAliasInfo((IdentifierNameSyntax)type, cancellationToken) is not null)
             && ContainsForbiddenResult(semanticModel.GetTypeInfo(type, cancellationToken).Type);
@@ -182,6 +200,7 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
                 IPropertyReferenceOperation property => IsForbiddenInput(property.Instance) || HasForbiddenArgument(property.Arguments),
                 IMemberReferenceOperation member => IsForbiddenInput(member.Instance),
                 IBinaryOperation binary => IsForbiddenInput(binary.LeftOperand) || IsForbiddenInput(binary.RightOperand),
+                ICompoundAssignmentOperation assignment => IsForbiddenInput(assignment.Target) || IsForbiddenInput(assignment.Value),
                 IUnaryOperation unary => IsForbiddenInput(unary.Operand),
                 IConversionOperation conversion => IsForbiddenInput(conversion.Operand),
                 IAwaitOperation awaitOperation => IsForbiddenInput(awaitOperation.Operation),

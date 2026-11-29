@@ -213,6 +213,33 @@ public sealed class OpErrorSuccessTypeAnalyzerTests
     }
 
     [Fact]
+    public async Task ClosedGenericCompoundOperator_ReportAtTheCompoundAssignment()
+    {
+        var source = Probe(
+            """
+            private readonly struct Box<T>
+            {
+                public static OpResult<T> operator +(Box<T> left, Box<T> right) => default;
+                public static implicit operator Box<T>(OpResult<T> result) => default;
+            }
+            """,
+            """
+            var box = new Box<OpError>();
+            box += box;
+            var numbers = new Box<int>();
+            numbers += numbers;
+            var left = new Box<OpError>();
+            var right = new Box<OpError>();
+            box += left + right;
+            """);
+
+        var diagnostics = await AnalyzeAsync(source);
+
+        var locations = diagnostics.OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start);
+        Assert.Equal(["box += box", "left + right"], locations.Select(diagnostic => TextAt(source, diagnostic)));
+    }
+
+    [Fact]
     public async Task OtherNamespaceTypesWithTheSameNames_AreNotReported()
     {
         const string source = """
@@ -392,6 +419,36 @@ public sealed class OpErrorSuccessTypeAnalyzerTests
 
         var locations = diagnostics.OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start);
         Assert.Equal(["await box", "foreach", "var (value, n) = box"], locations.Select(diagnostic => TextAt(source, diagnostic)));
+    }
+
+    [Fact]
+    public async Task PositionalPatterns_ReportForForbiddenDeconstructResultsOnly()
+    {
+        const string source = """
+            using OpResult;
+            public readonly struct Box<T> where T : notnull
+            {
+                public void Deconstruct(out OpResult<T> result, out int n) { result = default; n = 0; }
+            }
+            public static class Probe
+            {
+                public static void Use(Box<OpError> box, Box<int> numbers)
+                {
+                    _ = box is (var result, _);
+                    _ = box switch { (var switchResult, 0) => true, _ => false };
+                    _ = box is (OpResult<OpError> typedResult, _);
+                    _ = numbers is (var number, _);
+                    _ = numbers switch { (var switchNumber, 0) => true, _ => false };
+                }
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(source);
+
+        var locations = diagnostics.OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start);
+        Assert.Equal(
+            ["(var result, _)", "(var switchResult, 0)", "OpResult<OpError>"],
+            locations.Select(diagnostic => TextAt(source, diagnostic)));
     }
 
     private static string Probe(string members, string body, bool async = false) =>
