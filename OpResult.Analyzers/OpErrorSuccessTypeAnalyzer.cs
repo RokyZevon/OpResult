@@ -228,6 +228,8 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
                 IArrayCreationOperation array => (array.Syntax is ArrayCreationExpressionSyntax && ContainsForbiddenResult(array.Type))
                     || (array.Initializer is { } initializer && initializer.ElementValues.Any(IsForbiddenInput)),
                 IDelegateCreationOperation creation => IsForbiddenInput(creation.Target),
+                IAnonymousFunctionOperation { Syntax: ParenthesizedLambdaExpressionSyntax { ReturnType: not null } } function
+                    when ContainsForbiddenResult(function.Symbol.ReturnType) => true,
                 IAnonymousFunctionOperation function => !HasContextualForbiddenParameter(function) && HasForbiddenReturn(function.Body),
                 IMethodReferenceOperation method => ContainsForbiddenResult(method.Method.ReturnType),
                 ILocalReferenceOperation { IsDeclaration: false }
