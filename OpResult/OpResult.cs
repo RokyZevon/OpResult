@@ -53,7 +53,7 @@ public readonly record struct OpResult
 /// <summary>
 /// Represents the result of an operation that can either succeed with a value or fail with an error.
 /// </summary>
-/// <typeparam name="T">The type of the value carried by a successful result.</typeparam>
+/// <typeparam name="T">The type of the success value. Using <see cref="OpError"/> as this type produces diagnostic OPRESULT007.</typeparam>
 public readonly record struct OpResult<T>
     where T : notnull
 {

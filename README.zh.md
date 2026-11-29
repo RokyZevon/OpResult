@@ -29,8 +29,9 @@ OpResult 包含用于核心 result-flow 规则的 analyzer 诊断：
 - `OPRESULT004`：消费返回的 `OpResult` 值。
 - `OPRESULT005`：使用 `ToErr` 或 `OpResults.Err(message, innerError)` 保留 `OpError` 链。
 - `OPRESULT006`：偏好扁平的同步 `Then` 链；详见 [Then 使用规范](https://github.com/RokyZevon/OpResult/blob/main/docs/then-chaining.zh.md)。
+- `OPRESULT007` 禁止用 `OpError` 作 `OpResult<T>` 的成功值类型，也涵盖 `OpResults.Ok(error)` 推断出该类型的情况。[规则和迁移示例](https://github.com/RokyZevon/OpResult/blob/main/docs/opresult007.zh.md)
 
-第一版 diagnostics 默认 severity 是 `warning`。
+`OPRESULT001`–`OPRESULT006` 默认为警告。`OPRESULT007` 默认为错误，普通构建遇到它就会失败。
 
 如果项目把 warning 当成 error，升级前请先看 [Then 使用规范](https://github.com/RokyZevon/OpResult/blob/main/docs/then-chaining.zh.md)，其中说明了如何配置或局部抑制 `OPRESULT006`。
 

@@ -50,9 +50,16 @@ internal static class AnalyzerTestHost
         bool allowCompilationErrors = false,
         bool includeOpResultReference = true,
         string assemblyName = "OpResultAnalyzerProbe",
+        IEnumerable<MetadataReference>? additionalReferences = null,
         CancellationToken cancellationToken = default)
     {
-        var compilation = CreateCompilation(source, diagnosticOptions, sourcePath, includeOpResultReference, assemblyName);
+        var compilation = CreateCompilation(
+            source,
+            diagnosticOptions,
+            sourcePath,
+            includeOpResultReference,
+            assemblyName,
+            additionalReferences);
         var errors = compilation.GetDiagnostics(cancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
         if (allowCompilationErrors)
         {
@@ -83,12 +90,13 @@ internal static class AnalyzerTestHost
         ImmutableDictionary<string, ReportDiagnostic>? diagnosticOptions,
         string sourcePath,
         bool includeOpResultReference,
-        string assemblyName)
+        string assemblyName,
+        IEnumerable<MetadataReference>? additionalReferences)
     {
         return CSharpCompilation.Create(
             assemblyName: assemblyName,
             syntaxTrees: [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest), path: sourcePath)],
-            references: GetMetadataReferences(includeOpResultReference),
+            references: GetMetadataReferences(includeOpResultReference, additionalReferences),
             options: new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable,
@@ -96,7 +104,9 @@ internal static class AnalyzerTestHost
                 specificDiagnosticOptions: diagnosticOptions));
     }
 
-    private static MetadataReference[] GetMetadataReferences(bool includeOpResultReference)
+    private static MetadataReference[] GetMetadataReferences(
+        bool includeOpResultReference,
+        IEnumerable<MetadataReference>? additionalReferences)
     {
         var trustedAssemblies = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries) ?? [];
@@ -120,6 +130,11 @@ internal static class AnalyzerTestHost
         if (seenPaths.Add(opResultAssemblyPath))
         {
             references.Add(MetadataReference.CreateFromFile(opResultAssemblyPath));
+        }
+
+        if (additionalReferences is not null)
+        {
+            references.AddRange(additionalReferences);
         }
 
         return references.ToArray();

@@ -8,4 +8,5 @@ public static class DiagnosticIds
     public const string UnusedResultReturnValue = "OPRESULT004";
     public const string DirectErrorChainLoss = "OPRESULT005";
     public const string NestedThen = "OPRESULT006";
+    public const string OpErrorSuccessType = "OPRESULT007";
 }

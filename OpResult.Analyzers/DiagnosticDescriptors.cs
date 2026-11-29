@@ -52,4 +52,13 @@ internal static class DiagnosticDescriptors
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         helpLinkUri: "https://github.com/RokyZevon/OpResult/blob/main/docs/then-chaining.md");
+
+    public static readonly DiagnosticDescriptor OpErrorSuccessType = new(
+        DiagnosticIds.OpErrorSuccessType,
+        "Disallow OpError as a success type",
+        "OpError cannot be used as the success type of OpResult<T>.",
+        "OpResult.Usage",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        helpLinkUri: "https://github.com/RokyZevon/OpResult/blob/main/docs/opresult007.md");
 }
