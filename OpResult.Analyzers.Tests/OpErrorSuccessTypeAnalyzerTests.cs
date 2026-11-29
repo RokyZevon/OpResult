@@ -110,6 +110,22 @@ public sealed class OpErrorSuccessTypeAnalyzerTests
     }
 
     [Fact]
+    public async Task ExplicitLambdaReturnType_ReportsAtTheTypeOnly()
+    {
+        var source = Probe(string.Empty, """
+            _ = OpResults.Ok().Then(OpResult<OpError> () => default);
+            _ = OpResults.Ok().Then<OpError>(() => default);
+            _ = OpResults.Ok().Then(OpResult<int> () => default);
+            """);
+
+        var diagnostics = await AnalyzeAsync(source);
+
+        var locations = diagnostics.OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start);
+        Assert.Equal(["OpResult<OpError>", "OpResults.Ok().Then<OpError>(() => default)"],
+            locations.Select(diagnostic => TextAt(source, diagnostic)));
+    }
+
+    [Fact]
     public async Task SyncAndAsyncThenOverloads_ReportForbiddenContinuationResultsOnce()
     {
         var source = Probe(
