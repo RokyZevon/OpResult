@@ -213,6 +213,7 @@ public sealed class OpErrorSuccessTypeAnalyzer : DiagnosticAnalyzer
                 IMethodReferenceOperation method => ContainsForbiddenResult(method.Method.ReturnType),
                 ILocalReferenceOperation { IsDeclaration: false }
                     or IParameterReferenceOperation
+                    or IConditionalAccessInstanceOperation
                     => ContainsForbiddenResult(operation.Type),
                 IConversionOperation { Syntax: CastExpressionSyntax }
                     or IObjectCreationOperation { Syntax: ObjectCreationExpressionSyntax }

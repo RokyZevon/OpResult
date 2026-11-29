@@ -301,6 +301,23 @@ public sealed class OpErrorSuccessTypeAnalyzerTests
     }
 
     [Fact]
+    public async Task ConditionalAccess_ReportsOnlyWhereTheForbiddenTypeFirstOccurs()
+    {
+        var source = Probe(
+            "private static OpResult<T>? Maybe<T>(T value) where T : notnull => OpResults.Ok(value);",
+            """
+            var error = OpResults.Err("failed");
+            _ = Maybe(error)?.OnOk(_ => { });
+            _ = Maybe(42)?.Then<int, OpError>(_ => default);
+            """);
+
+        var diagnostics = await AnalyzeAsync(source);
+
+        var locations = diagnostics.OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start);
+        Assert.Equal(["Maybe(error)", ".Then<int, OpError>(_ => default)"], locations.Select(diagnostic => TextAt(source, diagnostic)));
+    }
+
+    [Fact]
     public async Task PropagatedLocalsAndDelegateReceivers_ReportOnlyTheirOriginOrClosedCall()
     {
         var source = Probe(
