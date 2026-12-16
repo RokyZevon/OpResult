@@ -1,5 +1,7 @@
 namespace OpResult.Analyzers.Tests;
 
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
 using Xunit;
 
 public sealed class OpResultUsageAnalyzerTests
@@ -622,6 +624,12 @@ public sealed class OpResultUsageAnalyzerTests
     [InlineData("if (abort) Stop();", true)]
     [InlineData("ConditionalStop();", true)]
     [InlineData("UnimplementedStop();", true)]
+    [InlineData("UnimplementedStop<int>();", true)]
+    [InlineData("result.UnimplementedExtension();", true)]
+    [InlineData("ImplementedStop<int>();", false)]
+    [InlineData("_ = StopWithCode();", false)]
+    [InlineData("_ = abort ? StopWithCode() : 0;", true)]
+    [InlineData("{ int _; _ = StopWithCode(); }", true)]
     [InlineData("{ if (abort) goto Read; Stop(); } Read:", true)]
     public async Task ValueAndErrorAccess_AfterGuard_ReportsOnlyIfBranchCanReachAccess(
         string statement, bool expectDiagnostics)
@@ -643,6 +651,19 @@ public sealed class OpResultUsageAnalyzerTests
                 [DoesNotReturn]
                 static partial void UnimplementedStop();
 
+                [DoesNotReturn]
+                static partial void UnimplementedStop<T>();
+
+                [DoesNotReturn]
+                static partial void UnimplementedExtension<T>(this OpResult<T> result) where T : notnull;
+
+                [DoesNotReturn]
+                static partial void ImplementedStop<T>();
+                static partial void ImplementedStop<T>() => throw new System.Exception();
+
+                [DoesNotReturn]
+                static int StopWithCode() => throw new System.Exception();
+
                 static void MayReturn() { }
 
                 public static string ReadValue(OpResult<string> result, bool abort)
@@ -659,15 +680,103 @@ public sealed class OpResultUsageAnalyzerTests
             }
             """);
 
-        if (expectDiagnostics)
-        {
-            AnalyzerTestHost.AssertDiagnostic(diagnostics, DiagnosticIds.UnguardedValueAccess);
-            AnalyzerTestHost.AssertDiagnostic(diagnostics, DiagnosticIds.UnguardedErrorAccess);
-        }
-        else
-        {
-            Assert.Empty(diagnostics);
-        }
+        AssertGuardDiagnostics(diagnostics, expectDiagnostics);
+    }
+
+    [Theory]
+    [InlineData("yield return -1;", true)]
+    [InlineData("yield break;", false)]
+    public async Task ValueAndErrorAccess_AfterYieldInGuard_ChecksResumption(string statement, bool expectDiagnostics)
+    {
+        var diagnostics = await AnalyzerTestHost.GetDiagnosticsAsync(
+            $$"""
+            [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+            static void Stop() => throw new System.Exception();
+
+            static System.Collections.Generic.IEnumerable<int> Read(global::OpResult.OpResult<int> result, bool skip)
+            {
+                if (result.IsErr)
+                {
+                    if (skip) {{statement}}
+                    else Stop();
+                }
+                yield return result.Value;
+                if (result.IsOk)
+                {
+                    if (skip) {{statement}}
+                    else Stop();
+                }
+                yield return result.Error.Message.Length;
+            }
+            """);
+
+        AssertGuardDiagnostics(diagnostics, expectDiagnostics);
+    }
+
+    [Theory]
+    [InlineData("try { result = replacement; throw new System.Exception(); } catch { }", "", true)]
+    [InlineData("", "Reset(ref result) + ", true)]
+    [InlineData("", "(result = replacement).GetHashCode() + ", true)]
+    [InlineData("try { result = replacement; throw new System.Exception(); } finally { }", "", false)]
+    [InlineData("", "flag ? Reset(ref result) : ", false, "return 0;")]
+    [InlineData("try { if (flag) { result = replacement; throw new System.Exception(); } } catch { return 0; }", "", false, "return 0;")]
+    [InlineData("try { result = replacement; throw new System.Exception(); } catch { if (flag) return 0; }", "", true, "return 0;")]
+    public async Task ValueAndErrorAccess_AfterGuardAndPossibleWrite_ChecksReachingWrites(
+        string statement, string prefix, bool expectDiagnostics, string exit = "Stop();")
+    {
+        var diagnostics = await AnalyzerTestHost.GetDiagnosticsForSourceAsync(
+            $$"""
+            using OpResult;
+            static class Probe
+            {
+                [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+                static void Stop() => throw new System.Exception();
+
+                static int Reset(ref OpResult<int> result)
+                {
+                    result = result.IsOk ? default : OpResults.Ok(1);
+                    return 0;
+                }
+
+                static int ReadValue(OpResult<int> result, OpResult<int> replacement, bool flag)
+                {
+                    if (result.IsErr) {{exit}}
+                    {{statement}}
+                    return {{prefix}}result.Value;
+                }
+
+                static int ReadError(OpResult<int> result, OpResult<int> replacement, bool flag)
+                {
+                    if (result.IsOk) {{exit}}
+                    {{statement}}
+                    return {{prefix}}result.Error.Message.Length;
+                }
+            }
+            """);
+
+        AssertGuardDiagnostics(diagnostics, expectDiagnostics);
+    }
+
+    [Theory]
+    [InlineData("Stop();")]
+    [InlineData("return;")]
+    public async Task ValueAndErrorAccess_AfterGuardBeforeSameStatementWrite_DoesNotReportDiagnostics(string exit)
+    {
+        var diagnostics = await AnalyzerTestHost.GetDiagnosticsAsync(
+            $$"""
+            [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+            static void Stop() => throw new System.Exception();
+
+            static void Replace(ref global::OpResult.OpResult<int> target, string message) => target = default;
+
+            var result = LoadNumber(found: true);
+            if (result.IsErr) {{exit}}
+            result = OpResults.Ok(result.Value + 1);
+            if (result.IsOk) {{exit}}
+            Replace(ref result, result.Error.Message);
+            """);
+
+        Assert.Empty(diagnostics);
     }
 
     [Fact]
@@ -1641,5 +1750,18 @@ public sealed class OpResultUsageAnalyzerTests
             """);
 
         AnalyzerTestHost.AssertNoDiagnostic(diagnostics, DiagnosticIds.DirectErrorChainLoss);
+    }
+
+    private static void AssertGuardDiagnostics(ImmutableArray<Diagnostic> diagnostics, bool expectDiagnostics)
+    {
+        if (expectDiagnostics)
+        {
+            AnalyzerTestHost.AssertDiagnostic(diagnostics, DiagnosticIds.UnguardedValueAccess);
+            AnalyzerTestHost.AssertDiagnostic(diagnostics, DiagnosticIds.UnguardedErrorAccess);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+        }
     }
 }

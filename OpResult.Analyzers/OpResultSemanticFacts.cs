@@ -554,7 +554,7 @@ internal static class OpResultSemanticFacts
                     && whenFalseState == requiredState
                     && !HasReachingInvalidatingWrite(conditional.WhenFalse, accessOperation, receiverKey))
                 {
-                    return true;
+                    return !HasInvalidatingWriteBeforeAccess(accessOperation, statement, receiverKey);
                 }
 
                 if (conditional.WhenFalse is not null
@@ -562,7 +562,7 @@ internal static class OpResultSemanticFacts
                     && whenTrueState == requiredState
                     && !HasReachingInvalidatingWrite(conditional.WhenTrue, accessOperation, receiverKey))
                 {
-                    return true;
+                    return !HasInvalidatingWriteBeforeAccess(accessOperation, statement, receiverKey);
                 }
             }
 
@@ -1035,21 +1035,52 @@ internal static class OpResultSemanticFacts
                 && DoesOperationExitBeforeAccess(conditional.WhenFalse, accessOperation, doesNotReturnAttribute);
         }
 
-        if (doesNotReturnAttribute is not null
-            && operation is IExpressionStatementOperation { Operation: IInvocationOperation invocation })
+        if (doesNotReturnAttribute is not null && operation is IExpressionStatementOperation statement)
         {
-            var method = invocation.TargetMethod;
+            var expression = statement.Operation is ISimpleAssignmentOperation { Target: IDiscardOperation } discard
+                ? discard.Value
+                : statement.Operation;
+            if (expression is not IInvocationOperation invocation)
+            {
+                return false;
+            }
+
+            var target = invocation.TargetMethod;
+            var method = (target.ReducedFrom ?? target).OriginalDefinition;
             return !method.IsConditional
                 && method is not { IsPartialDefinition: true, PartialImplementationPart: null }
                 && method.GetAttributes().Any(attribute =>
                     SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, doesNotReturnAttribute));
         }
 
-        return operation is IReturnOperation
-            || operation is IThrowOperation
+        return operation.Kind is OperationKind.Return or OperationKind.YieldBreak
+            || (operation is IThrowOperation && DoesThrowSkipAccess(operation, accessOperation))
             || (operation is IBranchOperation branch
                 && ((branch.BranchKind == BranchKind.Continue && DoesContinueSkipAccess(branch, accessOperation))
                     || (branch.BranchKind == BranchKind.Break && DoesBreakSkipAccess(branch, accessOperation))));
+    }
+
+    private static bool DoesThrowSkipAccess(IOperation operation, IOperation accessOperation)
+    {
+        for (var current = operation; current.Parent is not null; current = current.Parent)
+        {
+            if (current.Parent is not ITryOperation tryOperation
+                || current != tryOperation.Body
+                || IsDescendantOf(accessOperation, tryOperation.Body))
+            {
+                continue;
+            }
+
+            // A handler may read the changed result itself or fall through to the access.
+            if (IsDescendantOf(accessOperation, tryOperation)
+                || tryOperation.Catches.Any(clause =>
+                    !DoesOperationExitBeforeAccess(clause.Handler, accessOperation, doesNotReturnAttribute: null)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool HasInvalidatingWriteBeforeAccess(
@@ -1062,14 +1093,18 @@ internal static class OpResultSemanticFacts
 
         foreach (var operation in EnumerateOperations(guardedBranch))
         {
-            if (operation.Syntax.SpanStart >= accessStart
+            // Assignment and ref/out calls take effect after their operands are evaluated.
+            var write = operation is IArgumentOperation { Parent: IInvocationOperation invocation }
+                ? invocation
+                : operation;
+            if (write.Syntax.Span.End > accessStart
                 || !HasSameFunctionBoundary(operation, accessFunctionBoundary))
             {
                 continue;
             }
 
             if (IsInvalidatingWrite(operation, receiverKey)
-                && !IsInsidePathThatExitsBeforeAccess(operation, accessOperation))
+                && !IsOnPathThatCannotReachAccess(operation, accessOperation))
             {
                 return true;
             }
@@ -1098,7 +1133,7 @@ internal static class OpResultSemanticFacts
             }
 
             if (IsInvalidatingWrite(descendant, receiverKey)
-                && !IsInsidePathThatExitsBeforeAccess(descendant, accessOperation))
+                && !IsOnPathThatCannotReachAccess(descendant, accessOperation))
             {
                 return true;
             }
@@ -1166,10 +1201,17 @@ internal static class OpResultSemanticFacts
         candidateReceiverKey == receiverKey
         || receiverKey.StartsWith(candidateReceiverKey);
 
-    private static bool IsInsidePathThatExitsBeforeAccess(IOperation operation, IOperation accessOperation)
+    private static bool IsOnPathThatCannotReachAccess(IOperation operation, IOperation accessOperation)
     {
         for (var current = operation; current is not null; current = current.Parent)
         {
+            if (current.Parent is IConditionalOperation { Syntax: ConditionalExpressionSyntax } conditional
+                && current == conditional.WhenTrue
+                && IsDescendantOf(accessOperation, conditional.WhenFalse))
+            {
+                return true;
+            }
+
             if (current.Parent is not IBlockOperation block || IsDescendantOf(accessOperation, block))
             {
                 continue;
