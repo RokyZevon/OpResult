@@ -239,6 +239,20 @@ Could not load profile. -> User was not found.
 
 If every message in the chain is empty, `ToString()` returns `"<error>"`. `ToString()` is for human-readable display, not a stable parsing protocol.
 
+### Matching a known error with Is
+
+`source.Is(target)` checks `source` and then follows `InnerError`, comparing each instance with `ReferenceEquals`. Two null arguments match. Exactly one null argument returns `false`.
+
+```csharp
+var missing = OpResults.Err("Product not collected.");
+var error = missing.ToErr("Lookup failed.").ToErr("Could not load product.");
+
+error.Is(missing); // true
+error.Is(OpResults.Err("Product not collected.")); // false
+```
+
+Define a sentinel error once and reuse that instance. Recreating it from its message or deserializing it loses its identity. Avoid blank messages for sentinels because `OpResults.Err` reuses `OpError.Empty` for blank messages without an inner error.
+
 ### Chaining Steps with Then and ThenAsync
 
 Use `Then` when the next synchronous step can also fail. It runs only after an `Ok` result. If the current result is `Err`, the continuation is not called and the original `OpError` is carried forward.
