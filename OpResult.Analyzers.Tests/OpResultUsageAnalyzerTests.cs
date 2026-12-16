@@ -614,6 +614,87 @@ public sealed class OpResultUsageAnalyzerTests
         AnalyzerTestHost.AssertNoDiagnostic(diagnostics, DiagnosticIds.UnguardedValueAccess);
     }
 
+    [Theory]
+    [InlineData("Stop();", false)]
+    [InlineData("{ Stop(); }", false)]
+    [InlineData("throw new System.Exception();", false)]
+    [InlineData("MayReturn();", true)]
+    [InlineData("if (abort) Stop();", true)]
+    [InlineData("ConditionalStop();", true)]
+    [InlineData("UnimplementedStop();", true)]
+    [InlineData("{ if (abort) goto Read; Stop(); } Read:", true)]
+    public async Task ValueAndErrorAccess_AfterGuard_ReportsOnlyIfBranchCanReachAccess(
+        string statement, bool expectDiagnostics)
+    {
+        var diagnostics = await AnalyzerTestHost.GetDiagnosticsForSourceAsync(
+            $$"""
+            using System.Diagnostics.CodeAnalysis;
+            using OpResult;
+
+            static partial class Probe
+            {
+                [DoesNotReturn]
+                static void Stop() => throw new System.Exception();
+
+                [System.Diagnostics.Conditional("OPTIONAL_CHECKS")]
+                [DoesNotReturn]
+                static void ConditionalStop() => throw new System.Exception();
+
+                [DoesNotReturn]
+                static partial void UnimplementedStop();
+
+                static void MayReturn() { }
+
+                public static string ReadValue(OpResult<string> result, bool abort)
+                {
+                    if (result.IsErr) {{statement}}
+                    return result.Value;
+                }
+
+                public static string ReadError(OpResult<int> result, bool abort)
+                {
+                    if (result.IsOk) {{statement}}
+                    return result.Error.Message;
+                }
+            }
+            """);
+
+        if (expectDiagnostics)
+        {
+            AnalyzerTestHost.AssertDiagnostic(diagnostics, DiagnosticIds.UnguardedValueAccess);
+            AnalyzerTestHost.AssertDiagnostic(diagnostics, DiagnosticIds.UnguardedErrorAccess);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+        }
+    }
+
+    [Fact]
+    public async Task ValueAccess_AfterReassignmentAndCaughtDoesNotReturnCall_ReportsDiagnostic()
+    {
+        var diagnostics = await AnalyzerTestHost.GetDiagnosticsAsync(
+            """
+            [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+            static void Stop() => throw new System.Exception();
+
+            var result = LoadUser(found: true);
+            if (result.IsOk)
+            {
+                try
+                {
+                    result = LoadUser(found: false);
+                    Stop();
+                }
+                catch (System.Exception) { }
+
+                _ = result.Value;
+            }
+            """);
+
+        AnalyzerTestHost.AssertDiagnostic(diagnostics, DiagnosticIds.UnguardedValueAccess);
+    }
+
     [Fact]
     public async Task ValueAccess_AfterIsErrEarlyReturnAndHarmlessStatement_DoesNotReportDiagnostic()
     {

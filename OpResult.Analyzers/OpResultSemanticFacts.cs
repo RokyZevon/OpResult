@@ -539,12 +539,18 @@ internal static class OpResultSemanticFacts
             return false;
         }
 
+        var hasInterveningLabel = false;
         for (var index = statementIndex - 1; index >= 0; index--)
         {
+            // A jump to an intervening label can bypass the call.
+            hasInterveningLabel |= statements[index + 1] is ILabeledOperation;
             if (statements[index] is IConditionalOperation conditional
                 && TryGetGuardStates(conditional.Condition, compilation, receiverKey, out var whenTrueState, out var whenFalseState))
             {
-                if (DoesOperationExitBeforeAccess(conditional.WhenTrue, accessOperation)
+                var doesNotReturnAttribute = hasInterveningLabel
+                    ? null
+                    : compilation.GetTypeByMetadataName("System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
+                if (DoesOperationExitBeforeAccess(conditional.WhenTrue, accessOperation, doesNotReturnAttribute)
                     && whenFalseState == requiredState
                     && !HasReachingInvalidatingWrite(conditional.WhenFalse, accessOperation, receiverKey))
                 {
@@ -552,7 +558,7 @@ internal static class OpResultSemanticFacts
                 }
 
                 if (conditional.WhenFalse is not null
-                    && DoesOperationExitBeforeAccess(conditional.WhenFalse, accessOperation)
+                    && DoesOperationExitBeforeAccess(conditional.WhenFalse, accessOperation, doesNotReturnAttribute)
                     && whenTrueState == requiredState
                     && !HasReachingInvalidatingWrite(conditional.WhenTrue, accessOperation, receiverKey))
                 {
@@ -1005,7 +1011,10 @@ internal static class OpResultSemanticFacts
         return leftState;
     }
 
-    private static bool DoesOperationExitBeforeAccess(IOperation operation, IOperation accessOperation)
+    private static bool DoesOperationExitBeforeAccess(
+        IOperation operation,
+        IOperation accessOperation,
+        INamedTypeSymbol? doesNotReturnAttribute)
     {
         operation = Unwrap(operation);
 
@@ -1016,14 +1025,24 @@ internal static class OpResultSemanticFacts
                 return false;
             }
 
-            return DoesOperationExitBeforeAccess(block.Operations[block.Operations.Length - 1], accessOperation);
+            return DoesOperationExitBeforeAccess(block.Operations[block.Operations.Length - 1], accessOperation, doesNotReturnAttribute);
         }
 
         if (operation is IConditionalOperation conditional)
         {
             return conditional.WhenFalse is not null
-                && DoesOperationExitBeforeAccess(conditional.WhenTrue, accessOperation)
-                && DoesOperationExitBeforeAccess(conditional.WhenFalse, accessOperation);
+                && DoesOperationExitBeforeAccess(conditional.WhenTrue, accessOperation, doesNotReturnAttribute)
+                && DoesOperationExitBeforeAccess(conditional.WhenFalse, accessOperation, doesNotReturnAttribute);
+        }
+
+        if (doesNotReturnAttribute is not null
+            && operation is IExpressionStatementOperation { Operation: IInvocationOperation invocation })
+        {
+            var method = invocation.TargetMethod;
+            return !method.IsConditional
+                && method is not { IsPartialDefinition: true, PartialImplementationPart: null }
+                && method.GetAttributes().Any(attribute =>
+                    SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, doesNotReturnAttribute));
         }
 
         return operation is IReturnOperation
@@ -1173,7 +1192,8 @@ internal static class OpResultSemanticFacts
     {
         for (var index = block.Operations.Length - 1; index >= startIndex; index--)
         {
-            if (DoesOperationExitBeforeAccess(block.Operations[index], accessOperation))
+            // A call in a nested block can throw into a catch that still reaches the access.
+            if (DoesOperationExitBeforeAccess(block.Operations[index], accessOperation, doesNotReturnAttribute: null))
             {
                 return true;
             }
