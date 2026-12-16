@@ -186,6 +186,44 @@ public class OpResultTests
     }
 
     [Fact]
+    public void Is_AllowsNullForBothParameters()
+    {
+        var method = typeof(OpErrorExtensions).GetMethod(
+            nameof(OpErrorExtensions.Is), new[] { typeof(OpError), typeof(OpError) });
+
+        Assert.NotNull(method);
+        Assert.Equal(typeof(bool), method.ReturnType);
+        Assert.All(method.GetParameters(), parameter => Assert.True(IsNullableAnnotated(parameter)));
+    }
+
+    [Fact]
+    public void Is_MatchesOnlyInstancesInTheInnerErrorChain()
+    {
+        var missing = OpResults.Err("product not collected");
+        var lookup = missing.ToErr("lookup failed");
+        var error = lookup.ToErr("load product failed");
+        var other = OpResults.Err(missing.Message);
+
+        Assert.True(error.Is(error));
+        Assert.True(error.Is(lookup));
+        Assert.True(error.Is(missing));
+        Assert.False(missing.Is(error));
+        Assert.Equal(missing, other);
+        Assert.False(error.Is(other));
+    }
+
+    [Fact]
+    public void Is_WithNullMatchesOnlyWhenBothArgumentsAreNull()
+    {
+        OpError? none = null;
+        var error = OpResults.Err("lookup failed");
+
+        Assert.True(none.Is(null));
+        Assert.False(none.Is(error));
+        Assert.False(error.Is(null));
+    }
+
+    [Fact]
     public void ToErr_WrapsReceiverAsInnerError()
     {
         var inner = OpResults.Err("user not found");

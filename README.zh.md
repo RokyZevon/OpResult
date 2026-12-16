@@ -239,6 +239,20 @@ logger.LogError("{Error}", error);
 
 如果错误链里所有 message 都为空，`ToString()` 返回 `"<error>"`。`ToString()` 只用于人类可读显示，不是稳定的解析协议。
 
+### 使用 Is 识别已知错误
+
+`source.Is(target)` 从 `source` 自身开始，沿 `InnerError` 逐层使用 `ReferenceEquals` 比较实例。两个参数都为 `null` 时返回 `true`，只有一个为 `null` 时返回 `false`。
+
+```csharp
+var missing = OpResults.Err("商品未采集");
+var error = missing.ToErr("查询认领中心失败").ToErr("获取商品资料失败");
+
+error.Is(missing); // true
+error.Is(OpResults.Err("商品未采集")); // false
+```
+
+请预先定义哨兵错误并复用同一个实例。根据消息重新创建或反序列化得到的错误会失去原始实例身份。避免用空白消息定义哨兵错误，因为没有内层错误且消息为空白时，`OpResults.Err` 会复用 `OpError.Empty`。
+
 ### 使用 Then 和 ThenAsync 串联步骤
 
 当下一个同步步骤也可能失败时，使用 `Then`。它只会在当前结果为 `Ok` 时运行；如果当前结果是 `Err`，continuation 不会被调用，原始 `OpError` 会继续向后传递。
