@@ -1093,24 +1093,51 @@ internal static class OpResultSemanticFacts
 
         foreach (var operation in EnumerateOperations(guardedBranch))
         {
-            // Assignment and ref/out calls take effect after their operands are evaluated.
-            var write = operation is IArgumentOperation { Parent: IInvocationOperation invocation }
-                ? invocation
-                : operation;
-            if (write.Syntax.Span.End > accessStart
+            if (operation.Syntax.SpanStart >= accessStart
                 || !HasSameFunctionBoundary(operation, accessFunctionBoundary))
             {
                 continue;
             }
 
             if (IsInvalidatingWrite(operation, receiverKey)
-                && !IsOnPathThatCannotReachAccess(operation, accessOperation))
+                && CanWritePrecedeAccess(operation, accessOperation, guardedBranch)
+                && !IsInsidePathThatExitsBeforeAccess(operation, accessOperation))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool CanWritePrecedeAccess(IOperation write, IOperation access, IOperation guardedBranch)
+    {
+        // Assignments and ref/out calls take effect after argument evaluation, before object initializers.
+        var writeEnd = write switch
+        {
+            IArgumentOperation { Parent: IInvocationOperation call } => call.Syntax.Span.End,
+            IArgumentOperation { Parent: IObjectCreationOperation creation } =>
+                creation.Initializer?.Syntax.SpanStart ?? creation.Syntax.Span.End,
+            _ => write.Syntax.Span.End,
+        };
+        var precedesInSameEvaluation = writeEnd <= access.Syntax.SpanStart;
+        for (var current = write; current != guardedBranch && current.Parent is not null; current = current.Parent)
+        {
+            if (current.Parent is ILoopOperation)
+            {
+                // A previous iteration can have completed the write before this read.
+                return true;
+            }
+
+            if (current.Parent is IConditionalOperation { Syntax: ConditionalExpressionSyntax } conditional
+                && current == conditional.WhenTrue
+                && IsDescendantOf(access, conditional.WhenFalse))
+            {
+                precedesInSameEvaluation = false;
+            }
+        }
+
+        return precedesInSameEvaluation;
     }
 
     private static bool HasReachingInvalidatingWrite(
@@ -1133,7 +1160,7 @@ internal static class OpResultSemanticFacts
             }
 
             if (IsInvalidatingWrite(descendant, receiverKey)
-                && !IsOnPathThatCannotReachAccess(descendant, accessOperation))
+                && !IsInsidePathThatExitsBeforeAccess(descendant, accessOperation))
             {
                 return true;
             }
@@ -1201,17 +1228,10 @@ internal static class OpResultSemanticFacts
         candidateReceiverKey == receiverKey
         || receiverKey.StartsWith(candidateReceiverKey);
 
-    private static bool IsOnPathThatCannotReachAccess(IOperation operation, IOperation accessOperation)
+    private static bool IsInsidePathThatExitsBeforeAccess(IOperation operation, IOperation accessOperation)
     {
         for (var current = operation; current is not null; current = current.Parent)
         {
-            if (current.Parent is IConditionalOperation { Syntax: ConditionalExpressionSyntax } conditional
-                && current == conditional.WhenTrue
-                && IsDescendantOf(accessOperation, conditional.WhenFalse))
-            {
-                return true;
-            }
-
             if (current.Parent is not IBlockOperation block || IsDescendantOf(accessOperation, block))
             {
                 continue;

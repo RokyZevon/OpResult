@@ -780,6 +780,64 @@ public sealed class OpResultUsageAnalyzerTests
     }
 
     [Fact]
+    public async Task ValueAndErrorAccess_AfterWriteInPreviousIteration_ReportsDiagnostics()
+    {
+        var diagnostics = await AnalyzerTestHost.GetDiagnosticsAsync(
+            """
+            static int Reset(ref global::OpResult.OpResult<int> target)
+            {
+                target = target.IsOk ? default : OpResults.Ok(1);
+                return 0;
+            }
+
+            var result = LoadNumber(found: true);
+            if (result.IsOk)
+            {
+                for (var i = 0; i < 2; i++)
+                    _ = i == 0 ? Reset(ref result) : result.Value;
+            }
+            if (result.IsErr)
+            {
+                for (var i = 0; i < 2; i++)
+                    _ = i == 0 ? Reset(ref result) : result.Error.Message.Length;
+            }
+            """);
+
+        AssertGuardDiagnostics(diagnostics, expectDiagnostics: true);
+    }
+
+    [Theory]
+    [InlineData("new Sink(ref result, result.Value)", false)]
+    [InlineData("new Sink(ref result, 0) { Number = result.Value }", true)]
+    public async Task ValueAndErrorAccess_AfterGuardWithConstructorWrite_ChecksArgumentOrder(
+        string creation, bool expectDiagnostics)
+    {
+        var diagnostics = await AnalyzerTestHost.GetDiagnosticsForSourceAsync(
+            $$"""
+            using OpResult;
+            class Sink
+            {
+                public int Number { get; set; }
+                public Sink(ref OpResult<int> result, int number) => result = result.IsOk ? default : OpResults.Ok(1);
+
+                static void ReadValue(OpResult<int> result)
+                {
+                    if (result.IsErr) return;
+                    _ = {{creation}};
+                }
+
+                static void ReadError(OpResult<int> result)
+                {
+                    if (result.IsOk) return;
+                    _ = {{creation.Replace("result.Value", "result.Error.Message.Length")}};
+                }
+            }
+            """);
+
+        AssertGuardDiagnostics(diagnostics, expectDiagnostics);
+    }
+
+    [Fact]
     public async Task ValueAccess_AfterReassignmentAndCaughtDoesNotReturnCall_ReportsDiagnostic()
     {
         var diagnostics = await AnalyzerTestHost.GetDiagnosticsAsync(
